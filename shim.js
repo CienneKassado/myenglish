@@ -56,23 +56,25 @@ const getKey=()=>{try{return (localStorage.getItem(KEY_K)||'').trim()}catch(e){r
 const setKey=k=>{try{k?localStorage.setItem(KEY_K,k.trim()):localStorage.removeItem(KEY_K);localStorage.removeItem(MODELS_K)}catch(e){}};
 function verOf(n){const m=n.match(/gemini-(\d+(?:\.\d+)?)/);return m?parseFloat(m[1]):0}
 async function discoverModels(key){
-  const r=await fetch(`${API}/models?pageSize=200&key=${encodeURIComponent(key)}`);
-  if(r.status===400||r.status===403)throw new Error('This Gemini key is not accepted. Check that you copied it fully.');
-  if(!r.ok)throw new Error('Could not reach Gemini ('+r.status+').');
+  let r;try{r=await fetch(`${API}/models?pageSize=200&key=${encodeURIComponent(key)}`)}catch(e){throw new Error('No internet connection: the coach needs the network.')}
+  if(!r.ok){const b=await r.text();throw new Error(nice(r.status,b))}
   const j=await r.json();
   const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''))
-    .filter(n=>/^gemini-[\d.]+-flash(-lite)?$/.test(n));
-  const by=re=>ok.filter(n=>re.test(n)).sort((a,b)=>verOf(b)-verOf(a));
-  const flash=by(/-flash$/),lite=by(/-flash-lite$/);
-  if(!flash.length&&!lite.length)throw new Error('No Gemini model available for this key.');
-  const out={default:[...flash,...lite],quick:[...lite,...flash]};ls(MODELS_K,out);return out}
+    .filter(n=>/flash/.test(n)&&!/image|tts|live|audio|embed|robot|computer|native|exp|thinking|vision/.test(n));
+  if(!ok.length)throw new Error('This key works, but Google shows no Gemini Flash model for it.');
+  const rank=n=>(/preview/.test(n)?1:0)*100+(/latest/.test(n)?50:0);
+  const by=lite=>ok.filter(n=>/lite/.test(n)===lite).sort((a,b)=>rank(a)-rank(b)||verOf(b)-verOf(a));
+  const flash=by(false),lite=by(true);
+  const out={default:[...flash,...lite].slice(0,6),quick:[...lite,...flash].slice(0,6)};ls(MODELS_K,out);return out}
 async function models(key){return lg(MODELS_K,null)||await discoverModels(key)}
+function gmsg(body){try{const j=JSON.parse(body);return String(j.error&&j.error.message||'').replace(/\s+/g,' ').slice(0,160)}catch(e){return String(body||'').slice(0,120)}}
 function nice(status,body){
-  if(status===400&&/API key/i.test(body))return 'Invalid Gemini key. Open Settings and paste it again.';
-  if(status===403)return 'This Gemini key is refused. Check it in Settings.';
-  if(status===429)return 'Free Gemini quota reached for now. Wait a minute (or until tomorrow if it is the daily limit) and try again.';
+  const g=gmsg(body);
+  if(/API key not valid|API_KEY_INVALID|API key expired/i.test(body))return 'Google says this key is not valid. Create a new one at aistudio.google.com/apikey and paste it again.';
+  if(status===403)return 'Google refuses this key ('+(g||'403')+'). Is the Gemini API enabled for it?';
+  if(status===429)return 'Free Gemini quota reached for now ('+(g||'429')+'). Wait a bit and try again.';
   if(status>=500)return 'Gemini is busy right now. Try again in a moment.';
-  return 'Gemini error ('+status+').'}
+  return 'Gemini error '+status+(g?': '+g:'')+'.'}
 async function sample(prompt,o={}){
   const key=getKey();
   if(!key)throw new Error('Add your free Gemini key in Settings (⚙) to use lessons and corrections.');
@@ -81,19 +83,20 @@ async function sample(prompt,o={}){
   for(const m of ml){
     try{
       const r=await fetch(`${API}/models/${m}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[{text:String(prompt)},...(o.audio?[{inlineData:{mimeType:o.audio.mime,data:o.audio.data}}]:[])]}],generationConfig:{temperature:o.audio?0:.7}})});
-      if(!r.ok){const b=await r.text();
-        if(r.status===404||(r.status===429&&/limit:\s*0/.test(b))){lastErr=new Error(nice(r.status,b));continue}
-        throw new Error(nice(r.status,b))}
+      if(!r.ok){const b=await r.text();const e=new Error(nice(r.status,b));
+        if(/not valid|expired/i.test(b)||r.status===403){localStorage.removeItem(MODELS_K);throw e}
+        lastErr=e;continue}
       const rd=r.body.getReader(),dec=new TextDecoder();let buf='',text='';
       for(;;){const {done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});
         let i;while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
           if(!line.startsWith('data:'))continue;const d=line.slice(5).trim();if(!d||d==='[DONE]')continue;
           try{const j=JSON.parse(d);const t=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');if(t){text+=t;if(o.onText)try{o.onText({text})}catch(e){}}}catch(e){}}}
-      if(!text.trim())throw new Error('Empty answer from Gemini, please try again.');
-      return {text}
+      if(!text.trim()){lastErr=new Error('Empty answer from Gemini, please try again.');continue}
+      return {text,model:m}
     }catch(e){if(e instanceof TypeError)throw new Error('No internet connection: the coach needs the network.');throw e}}
+  try{localStorage.removeItem(MODELS_K)}catch(e){}
   throw lastErr||new Error('No Gemini model available.')}
-sample.test=async key=>{const old=getKey();setKey(key);try{const out=await sample('Reply with the single word OK.',{modelTier:'quick'});return out.text}catch(e){setKey(old);throw e}};
+sample.test=async key=>{const old=getKey();setKey(key);try{const out=await sample('Reply with the single word OK.',{modelTier:'quick'});return out.model}catch(e){setKey(old);throw e}};
 
 /* ---------- Voix ---------- */
 const tts={async speak(t,o={}){

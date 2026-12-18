@@ -258,7 +258,7 @@ function vSettings(app){
   const gm=$('#gMsg');
   $('#gSave').onclick=async()=>{const k=$('#gKey').value.trim();if(!k){gm.textContent='Paste your key first.';return}
     const b=$('#gSave');b.disabled=true;gm.innerHTML='<span class="spin"></span> Testing your key…';
-    try{await window.MEGemini.test(k);gm.textContent='✓ Key saved, your coach is ready.';S.cap.sample=await claude.use('sample');app.querySelector('.chip.warn')?.remove()}catch(e){gm.textContent=e.message||'This key did not work.'}b.disabled=false};
+    try{const mdl=await window.MEGemini.test(k);gm.textContent='✓ Key saved, your coach is ready ('+mdl+').';S.cap.sample=await claude.use('sample');app.querySelector('.chip.warn')?.remove()}catch(e){gm.textContent=e.message||'This key did not work.'}b.disabled=false};
   $('#gDel').onclick=()=>{window.MEGemini.setKey('');$('#gKey').value='';gm.textContent='Key removed.'};
   $('#sBk').onclick=async()=>{const msg=$('#sMsg');try{const d=await MEStore.exportAll();const blob=new Blob([JSON.stringify(d)],{type:'application/json'});
     const dl=await claude.use('downloads');await dl.save({filename:`MyEnglish-backup-${today()}.json`,data:blob});msg.textContent='Backup ready.'}catch(e){if(e&&e.code==='declined')return;msg.textContent='Backup failed: '+(e.message||'error')}};
