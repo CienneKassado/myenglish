@@ -1,0 +1,50 @@
+
+/* ===== Pip + Practice (ported from MySpanish) ===== */
+.mascot{display:block;overflow:visible}
+@keyframes pbob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.pipbox .mascot{animation:pbob 3.2s ease-in-out infinite}
+.pipsay{display:flex;align-items:flex-end;gap:12px;margin:0 0 6px}
+.pipsay .bubble{position:relative;background:#fff;color:#0B1F44;border-radius:18px 18px 18px 6px;padding:10px 14px;font-weight:600;font-size:.98rem;line-height:1.4;max-width:420px;box-shadow:0 8px 20px -10px rgba(0,0,0,.4);cursor:pointer}
+.pipcard{display:flex;gap:14px;align-items:center;background:color-mix(in srgb,var(--sky) 55%,var(--surface));border:1px solid var(--line);border-radius:20px;padding:12px 16px}
+.pipcard .bubble{flex:1;line-height:1.5}
+.pipcard .mascot{flex:none}
+.hero .pipsay .bubble{background:rgba(255,255,255,.96)}
+.ask-in{display:flex;gap:8px;align-items:flex-end}
+.ask-in textarea{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.chipb{border:1px solid var(--line);background:var(--surface);color:var(--accent2);border-radius:999px;padding:7px 13px;font-weight:600;font-size:.86rem}
+.chipb:hover{border-color:var(--accent)}
+.ans .big{font:800 clamp(1.4rem,4.6vw,2rem) var(--display);color:var(--accent2);margin:6px 0}
+.ans .fr{color:var(--ink2);margin:0 0 8px}
+.ans .row{margin-top:8px}
+.alt{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:12px;background:var(--surface2);margin:6px 0}
+.pz{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.pz .card{cursor:pointer;display:flex;gap:12px;align-items:center;transition:transform .15s,border-color .15s}
+.pz .card:hover{border-color:var(--accent);transform:translateY(-2px)}
+.pz .em{font-size:1.8rem;flex:none}
+.scn{display:flex;gap:12px;align-items:center;cursor:pointer}
+.scn .em{font-size:1.7rem}
+.goal{border:1.5px dashed var(--accent);border-radius:14px;padding:10px 14px;background:color-mix(in srgb,var(--sky) 40%,transparent);margin:10px 0}
+.msg .frl{display:block;margin-top:6px;font-size:.88rem;opacity:.85;font-style:italic}
+.msg .tip{display:block;margin-top:8px;padding:6px 10px;border-radius:10px;background:color-mix(in srgb,var(--warn) 16%,transparent);font-size:.86rem}
+.opt{display:block;width:100%;text-align:left;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);border-radius:14px;padding:12px 14px;margin:8px 0;font-weight:600;font-size:1rem}
+.opt:hover:not([disabled]){border-color:var(--accent)}
+.opt.good{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.opt.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.qbar{height:8px;border-radius:6px;background:var(--line);overflow:hidden;margin:6px 0 14px}.qbar i{display:block;height:100%;background:var(--grad);transition:width .3s}
+.storytxt{font-size:1.06rem;line-height:1.75}
+.cphr{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:14px;background:var(--surface2);margin:8px 0}
+.cphr b{color:var(--accent2)}
+.star{border:0;background:none;font-size:1.3rem;color:var(--warn);padding:4px}
+.setrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+@media (max-width:720px){
+  .bnav{grid-template-columns:repeat(6,1fr);left:6px;right:6px;padding:5px 4px}
+  .bnav button{font-size:.6rem;padding:7px 1px 6px;gap:2px;letter-spacing:-.01em}
+  .bnav button svg{width:22px;height:22px}
+  .pz{grid-template-columns:1fr}
+  .pipsay .mascot{width:76px;height:auto}
+  .pipsay .bubble{font-size:.92rem}
+  .ask-in{flex-direction:column;align-items:stretch}
+}
+@media (max-width:720px){.hero .pipsay{margin-bottom:10px}}
+@media (min-width:721px) and (max-width:1000px){#nav button{padding-left:10px;padding-right:10px}}
