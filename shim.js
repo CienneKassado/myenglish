@@ -226,35 +226,6 @@ const downloads={async save({filename,data}){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;document.body.appendChild(a);a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000)}};
 
-/* ---------- Bouton micro flottant : dicter dans n'importe quelle zone de texte ---------- */
-(function(){
-  let last=null,fab=null,listening=false;
-  const okField=t=>t&&t.isConnected&&t.matches&&t.matches('textarea,input[type=text]')&&t.id!=='gKey'&&!t.readOnly&&!t.disabled&&t.offsetParent!==null;
-  document.addEventListener('focusin',e=>{if(okField(e.target))last=e.target});
-  function target(){
-    if(okField(last))return last;
-    const all=[...document.querySelectorAll('textarea,input[type=text]')].filter(okField);
-    return all.find(x=>!x.value)||all[0]||null}
-  async function init(){
-    const d=await window.claude.use('dictation');if(!d)return;
-    const st=document.createElement('style');
-    st.textContent=`#micfab{position:fixed;right:14px;bottom:calc(172px + env(safe-area-inset-bottom));z-index:60;width:54px;height:54px;border-radius:50%;border:0;background:linear-gradient(135deg,#3B82FF,#0A3DB8);color:#fff;font-size:24px;box-shadow:0 12px 26px -8px rgba(31,94,255,.75);display:grid;place-items:center;padding:0}
-#micfab.on{background:#D93D4A;box-shadow:0 0 0 0 rgba(217,61,74,.6);animation:fabp 1.2s infinite}
-@keyframes fabp{70%{box-shadow:0 0 0 16px rgba(217,61,74,0)}100%{box-shadow:0 0 0 0 rgba(217,61,74,0)}}
-@media(min-width:721px){#micfab{bottom:90px}}`;
-    document.head.appendChild(st);
-    fab=document.createElement('button');fab.id='micfab';fab.type='button';fab.setAttribute('aria-label','Dictate with your voice');fab.textContent='🎤';document.body.appendChild(fab);
-    fab.addEventListener('mousedown',e=>e.preventDefault());
-    d.onState(({state})=>{listening=state==='listening';fab.classList.toggle('on',listening);fab.textContent=listening?'⏹':'🎤'});
-    fab.addEventListener('click',async()=>{
-      try{
-        if(listening){await d.stop();return}
-        const t=target();
-        if(typeof S!=='undefined')S.dictTarget=t||null;
-        await d.start()
-      }catch(e){}})}
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init()})();
-
 let dict;
 window.claude={async use(name){
   if(name==='sample')return sample;
@@ -263,7 +234,7 @@ window.claude={async use(name){
   if(name==='dictation'){if(dict===undefined)dict=makeDictation();return dict}
   if(name==='downloads')return downloads;
   return null}};
-window.ME_VERSION='8 · live writing';window.MEStore=store;
+window.ME_VERSION='9 · live writing, no floating mic';window.MEStore=store;
 window.MEGemini={getKey,setKey,test:sample.test,models:()=>lg(MODELS_K,null)};
 
 /* Garder les données sur le téléphone (pas d'effacement automatique) */
