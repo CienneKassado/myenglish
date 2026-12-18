@@ -124,21 +124,22 @@ const MB={el:null,t0:0,iv:0,onStop:null,
 #micbar .mb-lv{display:flex;gap:3px;align-items:center;height:26px;flex:none}
 #micbar .mb-lv i{width:4px;height:100%;border-radius:3px;background:#D93D4A;transform:scaleY(.15);transition:transform .08s}
 #micbar .mb-stop{border:0;border-radius:16px;background:#D93D4A;color:#fff;font:700 15px var(--body,system-ui);padding:12px 16px;min-height:46px;flex:none}
+#micbar .mb-x{border:0;background:none;font-size:20px;color:var(--ink2,#46587D);padding:8px;flex:none}
 #micbar .mb-sp{width:20px;height:20px;border:3px solid var(--line,#D6E2F5);border-top-color:var(--accent,#1F5EFF);border-radius:50%;animation:mbs .8s linear infinite;flex:none}
 @keyframes mbs{to{transform:rotate(360deg)}}
 #micbar .mb-ok{width:22px;height:22px;border-radius:50%;background:#0E9F6E;color:#fff;display:grid;place-items:center;font-size:14px;flex:none}
 .mb-flash{box-shadow:0 0 0 3px #0E9F6E!important;transition:box-shadow .3s}`;
     document.head.appendChild(st);
     const e=document.createElement('div');e.id='micbar';e.hidden=true;e.setAttribute('role','status');e.setAttribute('aria-live','polite');document.body.appendChild(e);this.el=e;
-    e.addEventListener('click',ev=>{if(ev.target.closest('.mb-stop')&&this.onStop)this.onStop()})},
+    e.addEventListener('click',ev=>{if(ev.target.closest('.mb-stop')&&this.onStop)this.onStop();if(ev.target.closest('.mb-x'))this.hide()})},
   set(cls,html){this.init();clearTimeout(this.hideT);this.el.className=cls;this.el.innerHTML=html;this.el.hidden=false},
   fmt(sec){return Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0')},
   rec(){this.set('rec','<span class="mb-dot"></span><div class="mb-tx">Listening… speak now<small>Time: <b id="mb-t">0:00</b> · tap Stop when you finish</small></div><span class="mb-lv"><i></i><i></i><i></i><i></i><i></i></span><button class="mb-stop">⏹ Stop</button>');
     this.t0=Date.now();clearInterval(this.iv);this.iv=setInterval(()=>{const t=(Date.now()-this.t0)/1000,e=document.getElementById('mb-t');if(e)e.textContent=this.fmt(t);if(t>=120&&this.onStop)this.onStop()},250)},
   level(v){if(!this.el||this.el.hidden)return;const b=this.el.querySelectorAll('.mb-lv i');b.forEach((x,k)=>{const f=Math.min(1,v*(7+k%3*2)*(0.6+0.2*Math.sin(Date.now()/90+k)));x.style.transform='scaleY('+Math.max(.15,f).toFixed(2)+')'})},
   busy(){clearInterval(this.iv);this.set('','<span class="mb-sp"></span><div class="mb-tx">Transcribing your voice…<small>Recording stopped. The text is coming in a few seconds.</small></div>')},
-  done(){clearInterval(this.iv);this.set('','<span class="mb-ok">✓</span><div class="mb-tx">Done, your words are in the text box</div>');this.hideT=setTimeout(()=>this.hide(),2200)},
-  err(m){clearInterval(this.iv);this.set('','<div class="mb-tx">⚠ '+String(m).replace(/</g,'&lt;')+'</div>');this.hideT=setTimeout(()=>this.hide(),5000)},
+  done(text,placed){clearInterval(this.iv);const t=String(text).replace(/</g,'&lt;').slice(0,160);this.set('','<span class="mb-ok">✓</span><div class="mb-tx">'+(placed?'Added to your text':'Heard (no text box found)')+'<small>“'+t+'”</small></div><button class="mb-x">✕</button>');this.hideT=setTimeout(()=>this.hide(),6000)},
+  err(m){clearInterval(this.iv);this.set('','<div class="mb-tx">⚠ '+String(m).replace(/</g,'&lt;')+'</div><button class="mb-x">✕</button>');this.hideT=setTimeout(()=>this.hide(),15000)},
   hide(){clearInterval(this.iv);if(this.el)this.el.hidden=true}};
 
 function makeDictation(){
@@ -170,14 +171,22 @@ function makeDictation(){
       const len=parts.reduce((n,c)=>n+c.length,0);
       if(len<rate*0.7){MB.err('Too short. Tap the mic, speak, then tap Stop.');return}
       const all=new Float32Array(len);let o=0;parts.forEach(c=>{all.set(c,o);o+=c.length});
-      busy=true;MB.busy();
+      let peak=0;for(let k=0;k<all.length;k+=7){const v=Math.abs(all[k]);if(v>peak)peak=v}
+      const diag=window.MEDiag={at:new Date().toLocaleTimeString(),sec:Math.round(len/rate*10)/10,peak:Math.round(peak*1000)/1000,rate,model:'',reply:'',error:''};
+      busy=true;
+      if(peak<0.004){diag.error='silence';MB.err('The mic recorded only silence. Check that no other app is using the microphone, and that Chrome has the mic allowed for this app.');busy=false;return}
+      MB.busy();
       try{
         const out=await sample('Transcribe this English speech exactly as spoken, word for word (keep small mistakes, do not correct anything). Output ONLY the transcript, with normal punctuation. If you hear no speech, output nothing.',{modelTier:'quick',audio:{mime:'audio/wav',data:b64(wav(all,rate))}});
-        const text=String(out.text||'').replace(/^["“\s]+|["”\s]+$/g,'');
-        if(!text){MB.err("I couldn't hear anything. Try again, closer to the mic.")}
-        else{cbF({text});MB.done();vib(60);
-          try{const t=typeof S!=='undefined'&&S.dictTarget;if(t&&t.isConnected){t.scrollIntoView({block:'center',behavior:'smooth'});t.classList.add('mb-flash');setTimeout(()=>t.classList.remove('mb-flash'),1600)}}catch(e){}}
-      }catch(e){MB.err((e&&e.message)||'Transcription failed.')}
+        const text=String(out.text||'').replace(/^["“\s]+|["”\s]+$/g,'');diag.model=out.model||'';diag.reply=text;
+        if(!text){MB.err("Gemini heard no words (sound level "+diag.peak+"). Speak closer to the mic and a bit longer.")}
+        else{
+          let t=typeof S!=='undefined'&&S.dictTarget;
+          if(!(t&&t.isConnected)){t=[...document.querySelectorAll('textarea')].find(x=>x.offsetParent!==null&&!x.value)||[...document.querySelectorAll('textarea')].find(x=>x.offsetParent!==null);if(t&&typeof S!=='undefined')S.dictTarget=t}
+          const placed=!!(t&&t.isConnected);
+          if(placed){cbF({text});vib(60);try{t.scrollIntoView({block:'center',behavior:'smooth'});t.classList.add('mb-flash');setTimeout(()=>t.classList.remove('mb-flash'),1600)}catch(e){}}
+          MB.done(text,placed)}
+      }catch(e){diag.error=(e&&e.message)||'error';MB.err((e&&e.message)||'Transcription failed.')}
       busy=false}};
   return api}
 
@@ -198,7 +207,7 @@ window.claude={async use(name){
   if(name==='dictation'){if(dict===undefined)dict=makeDictation();return dict}
   if(name==='downloads')return downloads;
   return null}};
-window.ME_VERSION='5 · mic bar';window.MEStore=store;
+window.ME_VERSION='6 · mic debug';window.MEStore=store;
 window.MEGemini={getKey,setKey,test:sample.test,models:()=>lg(MODELS_K,null)};
 
 /* Garder les données sur le téléphone (pas d'effacement automatique) */
