@@ -80,7 +80,7 @@ async function sample(prompt,o={}){
   const ml=(await models(key))[tier];let lastErr=null;
   for(const m of ml){
     try{
-      const r=await fetch(`${API}/models/${m}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[{text:String(prompt)}]}],generationConfig:{temperature:.7}})});
+      const r=await fetch(`${API}/models/${m}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[{text:String(prompt)},...(o.audio?[{inlineData:{mimeType:o.audio.mime,data:o.audio.data}}]:[])]}],generationConfig:{temperature:o.audio?0:.7}})});
       if(!r.ok){const b=await r.text();
         if(r.status===404||(r.status===429&&/limit:\s*0/.test(b))){lastErr=new Error(nice(r.status,b));continue}
         throw new Error(nice(r.status,b))}
@@ -106,24 +106,43 @@ const tts={async speak(t,o={}){
     const lang=(typeof p==='object'&&p.language)||o.language;
     await new Promise(res=>{const u=new SpeechSynthesisUtterance(txt);u.lang=lang==='en'?'en-US':(lang?lang:(fr?'fr-FR':'en-US'));u.rate=o.rate||1;u.onend=res;u.onerror=res;speechSynthesis.speak(u)})}}};
 
-/* ---------- Micro (dictée) ---------- */
+/* ---------- Micro (dictée) : on enregistre la voix, Gemini la transcrit ---------- */
 function makeDictation(){
-  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;
-  let rec=null,want=false,cbF=()=>{},cbP=()=>{},cbS=()=>{};
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return null;
+  let cbF=()=>{},cbS=()=>{},ctx=null,stream=null,proc=null,src=null,chunks=[],active=false,busy=false;
+  const say=t=>{try{if(typeof toast==='function')toast(t,3800)}catch(e){}};
   const state=s=>{try{cbS({state:s})}catch(e){}};
-  function spawn(){
-    rec=new SR();rec.lang='en-US';rec.continuous=false;rec.interimResults=true;
-    rec.onresult=ev=>{for(let i=ev.resultIndex;i<ev.results.length;i++){const r=ev.results[i],t=r[0].transcript;if(r.isFinal)cbF({text:t});else cbP({text:t})}};
-    rec.onend=()=>{if(want){try{spawn();rec.start()}catch(e){want=false;state('idle')}}else state('idle')};
-    rec.onerror=()=>{};return rec}
+  const b64=u8=>{let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s)};
+  function wav(f32,inRate){
+    const R=16000,ratio=inRate/R,n=Math.floor(f32.length/ratio),out=new Int16Array(n);
+    for(let i=0;i<n;i++){let a=Math.floor(i*ratio),b=Math.min(f32.length,Math.floor((i+1)*ratio)),sum=0,c=0;for(let k=a;k<b;k++){sum+=f32[k];c++}const v=Math.max(-1,Math.min(1,c?sum/c:0));out[i]=v<0?v*0x8000:v*0x7FFF}
+    const buf=new ArrayBuffer(44+out.length*2),dv=new DataView(buf),w=(o,t)=>{for(let i=0;i<t.length;i++)dv.setUint8(o+i,t.charCodeAt(i))};
+    w(0,'RIFF');dv.setUint32(4,36+out.length*2,true);w(8,'WAVE');w(12,'fmt ');dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);dv.setUint32(24,R,true);dv.setUint32(28,R*2,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);w(36,'data');dv.setUint32(40,out.length*2,true);
+    new Int16Array(buf,44).set(out);return new Uint8Array(buf)}
+  function cleanup(){try{proc&&(proc.onaudioprocess=null,proc.disconnect())}catch(e){}try{src&&src.disconnect()}catch(e){}try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}try{ctx&&ctx.close()}catch(e){}proc=src=stream=ctx=null}
   return {
-    onFinal:f=>{cbF=f},onPartial:f=>{cbP=f},onState:f=>{cbS=f},
-    start(){return new Promise((res,rej)=>{
-      want=true;const r=spawn();let started=false;
-      r.onstart=()=>{started=true;state('listening');res()};
-      const prev=r.onerror;r.onerror=ev=>{if(ev.error==='not-allowed'||ev.error==='service-not-allowed'){want=false;state('idle');if(!started)rej({code:'not_granted'})}};
-      try{r.start()}catch(e){want=false;rej(e)}})},
-    async stop(){want=false;try{rec&&rec.stop()}catch(e){}state('idle')}}}
+    onFinal:f=>{cbF=f},onPartial:()=>{},onState:f=>{cbS=f},
+    async start(){
+      if(active||busy)return;
+      try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+      catch(e){if(e&&(e.name==='NotAllowedError'||e.name==='SecurityError'||e.name==='PermissionDeniedError'))throw {code:'not_granted'};say('Microphone not available: '+((e&&(e.message||e.name))||'error'));throw e}
+      ctx=new (window.AudioContext||window.webkitAudioContext)();if(ctx.state==='suspended')await ctx.resume();
+      src=ctx.createMediaStreamSource(stream);proc=ctx.createScriptProcessor(4096,1,1);chunks=[];
+      proc.onaudioprocess=e=>{chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)))};
+      src.connect(proc);proc.connect(ctx.destination);active=true;state('listening')},
+    async stop(){
+      if(!active)return;active=false;state('idle');
+      const rate=ctx?ctx.sampleRate:48000,parts=chunks;chunks=[];cleanup();
+      const len=parts.reduce((n,c)=>n+c.length,0);
+      if(len<rate*0.7){say('Too short: press the mic, speak, then press stop.');return}
+      const all=new Float32Array(len);let o=0;parts.forEach(c=>{all.set(c,o);o+=c.length});
+      busy=true;say('Transcribing…');
+      try{
+        const out=await sample('Transcribe this English speech exactly as spoken, word for word (keep small mistakes, do not correct anything). Output ONLY the transcript, with normal punctuation. If you hear no speech, output nothing.',{modelTier:'quick',audio:{mime:'audio/wav',data:b64(wav(all,rate))}});
+        const text=String(out.text||'').replace(/^["“\s]+|["”\s]+$/g,'');
+        if(!text){say("I couldn't hear anything. Try again, closer to the mic.")}else cbF({text})
+      }catch(e){say((e&&e.message)||'Transcription failed.')}
+      busy=false}}}
 
 /* ---------- Fichiers (partage vers Drive ou téléchargement) ---------- */
 const downloads={async save({filename,data}){
