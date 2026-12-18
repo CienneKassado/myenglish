@@ -110,11 +110,42 @@ const tts={async speak(t,o={}){
     await new Promise(res=>{const u=new SpeechSynthesisUtterance(txt);u.lang=lang==='en'?'en-US':(lang?lang:(fr?'fr-FR':'en-US'));u.rate=o.rate||1;u.onend=res;u.onerror=res;speechSynthesis.speak(u)})}}};
 
 /* ---------- Micro (dictée) : on enregistre la voix, Gemini la transcrit ---------- */
+const MB={el:null,t0:0,iv:0,onStop:null,
+  init(){if(this.el)return;
+    const st=document.createElement('style');
+    st.textContent=`#micbar{position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:70;display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:22px;background:var(--surface,#fff);color:var(--ink,#0B1F44);border:1.5px solid var(--line,#D6E2F5);box-shadow:0 18px 44px -12px rgba(11,31,68,.55);font:600 15px var(--body,system-ui);max-width:560px;margin:auto}
+#micbar[hidden]{display:none}
+@media(min-width:721px){#micbar{bottom:24px}}
+#micbar.rec{border-color:#D93D4A}
+#micbar .mb-dot{width:14px;height:14px;border-radius:50%;background:#D93D4A;flex:none;animation:mbp 1s ease-in-out infinite}
+@keyframes mbp{50%{transform:scale(1.5);opacity:.55}}
+#micbar .mb-tx{flex:1;min-width:0;line-height:1.25}
+#micbar .mb-tx small{display:block;font-weight:500;color:var(--ink2,#46587D);font-size:12.5px}
+#micbar .mb-lv{display:flex;gap:3px;align-items:center;height:26px;flex:none}
+#micbar .mb-lv i{width:4px;height:100%;border-radius:3px;background:#D93D4A;transform:scaleY(.15);transition:transform .08s}
+#micbar .mb-stop{border:0;border-radius:16px;background:#D93D4A;color:#fff;font:700 15px var(--body,system-ui);padding:12px 16px;min-height:46px;flex:none}
+#micbar .mb-sp{width:20px;height:20px;border:3px solid var(--line,#D6E2F5);border-top-color:var(--accent,#1F5EFF);border-radius:50%;animation:mbs .8s linear infinite;flex:none}
+@keyframes mbs{to{transform:rotate(360deg)}}
+#micbar .mb-ok{width:22px;height:22px;border-radius:50%;background:#0E9F6E;color:#fff;display:grid;place-items:center;font-size:14px;flex:none}
+.mb-flash{box-shadow:0 0 0 3px #0E9F6E!important;transition:box-shadow .3s}`;
+    document.head.appendChild(st);
+    const e=document.createElement('div');e.id='micbar';e.hidden=true;e.setAttribute('role','status');e.setAttribute('aria-live','polite');document.body.appendChild(e);this.el=e;
+    e.addEventListener('click',ev=>{if(ev.target.closest('.mb-stop')&&this.onStop)this.onStop()})},
+  set(cls,html){this.init();clearTimeout(this.hideT);this.el.className=cls;this.el.innerHTML=html;this.el.hidden=false},
+  fmt(sec){return Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0')},
+  rec(){this.set('rec','<span class="mb-dot"></span><div class="mb-tx">Listening… speak now<small>Time: <b id="mb-t">0:00</b> · tap Stop when you finish</small></div><span class="mb-lv"><i></i><i></i><i></i><i></i><i></i></span><button class="mb-stop">⏹ Stop</button>');
+    this.t0=Date.now();clearInterval(this.iv);this.iv=setInterval(()=>{const t=(Date.now()-this.t0)/1000,e=document.getElementById('mb-t');if(e)e.textContent=this.fmt(t);if(t>=120&&this.onStop)this.onStop()},250)},
+  level(v){if(!this.el||this.el.hidden)return;const b=this.el.querySelectorAll('.mb-lv i');b.forEach((x,k)=>{const f=Math.min(1,v*(7+k%3*2)*(0.6+0.2*Math.sin(Date.now()/90+k)));x.style.transform='scaleY('+Math.max(.15,f).toFixed(2)+')'})},
+  busy(){clearInterval(this.iv);this.set('','<span class="mb-sp"></span><div class="mb-tx">Transcribing your voice…<small>Recording stopped. The text is coming in a few seconds.</small></div>')},
+  done(){clearInterval(this.iv);this.set('','<span class="mb-ok">✓</span><div class="mb-tx">Done, your words are in the text box</div>');this.hideT=setTimeout(()=>this.hide(),2200)},
+  err(m){clearInterval(this.iv);this.set('','<div class="mb-tx">⚠ '+String(m).replace(/</g,'&lt;')+'</div>');this.hideT=setTimeout(()=>this.hide(),5000)},
+  hide(){clearInterval(this.iv);if(this.el)this.el.hidden=true}};
+
 function makeDictation(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return null;
   let cbF=()=>{},cbS=()=>{},ctx=null,stream=null,proc=null,src=null,chunks=[],active=false,busy=false;
-  const say=t=>{try{if(typeof toast==='function')toast(t,3800)}catch(e){}};
   const state=s=>{try{cbS({state:s})}catch(e){}};
+  const vib=n=>{try{navigator.vibrate&&navigator.vibrate(n)}catch(e){}};
   const b64=u8=>{let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s)};
   function wav(f32,inRate){
     const R=16000,ratio=inRate/R,n=Math.floor(f32.length/ratio),out=new Int16Array(n);
@@ -123,29 +154,32 @@ function makeDictation(){
     w(0,'RIFF');dv.setUint32(4,36+out.length*2,true);w(8,'WAVE');w(12,'fmt ');dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);dv.setUint32(24,R,true);dv.setUint32(28,R*2,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);w(36,'data');dv.setUint32(40,out.length*2,true);
     new Int16Array(buf,44).set(out);return new Uint8Array(buf)}
   function cleanup(){try{proc&&(proc.onaudioprocess=null,proc.disconnect())}catch(e){}try{src&&src.disconnect()}catch(e){}try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}try{ctx&&ctx.close()}catch(e){}proc=src=stream=ctx=null}
-  return {
+  const api={
     onFinal:f=>{cbF=f},onPartial:()=>{},onState:f=>{cbS=f},
     async start(){
       if(active||busy)return;
       try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
-      catch(e){if(e&&(e.name==='NotAllowedError'||e.name==='SecurityError'||e.name==='PermissionDeniedError'))throw {code:'not_granted'};say('Microphone not available: '+((e&&(e.message||e.name))||'error'));throw e}
+      catch(e){if(e&&(e.name==='NotAllowedError'||e.name==='SecurityError'||e.name==='PermissionDeniedError')){MB.err('Microphone refused. Allow it in Chrome (lock icon → Permissions), or type instead.');throw {code:'not_granted'}}MB.err('Microphone not available: '+((e&&(e.message||e.name))||'error'));throw e}
       ctx=new (window.AudioContext||window.webkitAudioContext)();if(ctx.state==='suspended')await ctx.resume();
       src=ctx.createMediaStreamSource(stream);proc=ctx.createScriptProcessor(4096,1,1);chunks=[];
-      proc.onaudioprocess=e=>{chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)))};
-      src.connect(proc);proc.connect(ctx.destination);active=true;state('listening')},
+      proc.onaudioprocess=e=>{const d=e.inputBuffer.getChannelData(0);chunks.push(new Float32Array(d));let sum=0;for(let i=0;i<d.length;i+=16)sum+=d[i]*d[i];MB.level(Math.sqrt(sum/(d.length/16)))};
+      src.connect(proc);proc.connect(ctx.destination);active=true;MB.onStop=()=>api.stop();MB.rec();vib(40);state('listening')},
     async stop(){
-      if(!active)return;active=false;state('idle');
+      if(!active)return;active=false;state('idle');vib([30,40,30]);
       const rate=ctx?ctx.sampleRate:48000,parts=chunks;chunks=[];cleanup();
       const len=parts.reduce((n,c)=>n+c.length,0);
-      if(len<rate*0.7){say('Too short: press the mic, speak, then press stop.');return}
+      if(len<rate*0.7){MB.err('Too short. Tap the mic, speak, then tap Stop.');return}
       const all=new Float32Array(len);let o=0;parts.forEach(c=>{all.set(c,o);o+=c.length});
-      busy=true;say('Transcribing…');
+      busy=true;MB.busy();
       try{
         const out=await sample('Transcribe this English speech exactly as spoken, word for word (keep small mistakes, do not correct anything). Output ONLY the transcript, with normal punctuation. If you hear no speech, output nothing.',{modelTier:'quick',audio:{mime:'audio/wav',data:b64(wav(all,rate))}});
         const text=String(out.text||'').replace(/^["“\s]+|["”\s]+$/g,'');
-        if(!text){say("I couldn't hear anything. Try again, closer to the mic.")}else cbF({text})
-      }catch(e){say((e&&e.message)||'Transcription failed.')}
-      busy=false}}}
+        if(!text){MB.err("I couldn't hear anything. Try again, closer to the mic.")}
+        else{cbF({text});MB.done();vib(60);
+          try{const t=typeof S!=='undefined'&&S.dictTarget;if(t&&t.isConnected){t.scrollIntoView({block:'center',behavior:'smooth'});t.classList.add('mb-flash');setTimeout(()=>t.classList.remove('mb-flash'),1600)}}catch(e){}}
+      }catch(e){MB.err((e&&e.message)||'Transcription failed.')}
+      busy=false}};
+  return api}
 
 /* ---------- Fichiers (partage vers Drive ou téléchargement) ---------- */
 const downloads={async save({filename,data}){
