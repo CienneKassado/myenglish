@@ -134,20 +134,24 @@ const MB={el:null,t0:0,iv:0,onStop:null,
     e.addEventListener('click',ev=>{if(ev.target.closest('.mb-stop')&&this.onStop)this.onStop();if(ev.target.closest('.mb-x'))this.hide()})},
   set(cls,html){this.init();clearTimeout(this.hideT);this.el.className=cls;this.el.innerHTML=html;this.el.hidden=false},
   fmt(sec){return Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0')},
-  rec(){this.set('rec','<span class="mb-dot"></span><div class="mb-tx">Listening… speak now<small>Time: <b id="mb-t">0:00</b> · tap Stop when you finish</small></div><span class="mb-lv"><i></i><i></i><i></i><i></i><i></i></span><button class="mb-stop">⏹ Stop</button>');
+  rec(){this.set('rec','<span class="mb-dot"></span><div class="mb-tx">Listening… speak <span id="mb-w"></span><small id="mb-live">Your words appear after each pause · <b id="mb-t">0:00</b> · tap Stop at the end</small></div><span class="mb-lv"><i></i><i></i><i></i><i></i><i></i></span><button class="mb-stop">⏹ Stop</button>');
     this.t0=Date.now();clearInterval(this.iv);this.iv=setInterval(()=>{const t=(Date.now()-this.t0)/1000,e=document.getElementById('mb-t');if(e)e.textContent=this.fmt(t);if(t>=120&&this.onStop)this.onStop()},250)},
+  writing(f){const e=document.getElementById('mb-w');if(e)e.textContent=f?'✍️':''},
+  live(t){const e=document.getElementById('mb-live');if(e){const x=String(t);e.textContent='“'+(x.length>70?'…'+x.slice(-70):x)+'”'}},
   level(v){if(!this.el||this.el.hidden)return;const b=this.el.querySelectorAll('.mb-lv i');b.forEach((x,k)=>{const f=Math.min(1,v*(7+k%3*2)*(0.6+0.2*Math.sin(Date.now()/90+k)));x.style.transform='scaleY('+Math.max(.15,f).toFixed(2)+')'})},
-  busy(){clearInterval(this.iv);this.set('','<span class="mb-sp"></span><div class="mb-tx">Transcribing your voice…<small>Recording stopped. The text is coming in a few seconds.</small></div>')},
+  busy(){clearInterval(this.iv);this.set('','<span class="mb-sp"></span><div class="mb-tx">Finishing the last words…<small>Recording stopped.</small></div>')},
   done(text,placed){clearInterval(this.iv);const t=String(text).replace(/</g,'&lt;').slice(0,160);this.set('','<span class="mb-ok">✓</span><div class="mb-tx">'+(placed?'Added to your text':'Heard (no text box found)')+'<small>“'+t+'”</small></div><button class="mb-x">✕</button>');this.hideT=setTimeout(()=>this.hide(),6000)},
   err(m){clearInterval(this.iv);this.set('','<div class="mb-tx">⚠ '+String(m).replace(/</g,'&lt;')+'</div><button class="mb-x">✕</button>');this.hideT=setTimeout(()=>this.hide(),15000)},
   hide(){clearInterval(this.iv);if(this.el)this.el.hidden=true}};
 
 function makeDictation(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return null;
-  let cbF=()=>{},cbS=[],ctx=null,stream=null,proc=null,src=null,chunks=[],active=false,busy=false;
+  let cbF=()=>{},cbS=[],ctx=null,stream=null,proc=null,src=null,active=false,busy=false;
+  let cur=[],curLen=0,voiced=false,silentMs=0,floor=0.003,queue=[],working=false,total='',peak=0,rate=48000,startAt=0,nSeg=0,errs=[],placedAny=false,diag=null;
   const state=s=>{cbS.forEach(f=>{try{f({state:s})}catch(e){}})};
   const vib=n=>{try{navigator.vibrate&&navigator.vibrate(n)}catch(e){}};
   const b64=u8=>{let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s)};
+  const PAUSE=window.ME_PAUSE_MS||650,MAXSEG=window.ME_MAX_SEG||9;
   function wav(f32,inRate){
     const R=16000,ratio=inRate/R,n=Math.floor(f32.length/ratio),out=new Int16Array(n);
     for(let i=0;i<n;i++){let a=Math.floor(i*ratio),b=Math.min(f32.length,Math.floor((i+1)*ratio)),sum=0,c=0;for(let k=a;k<b;k++){sum+=f32[k];c++}const v=Math.max(-1,Math.min(1,c?sum/c:0));out[i]=v<0?v*0x8000:v*0x7FFF}
@@ -155,6 +159,36 @@ function makeDictation(){
     w(0,'RIFF');dv.setUint32(4,36+out.length*2,true);w(8,'WAVE');w(12,'fmt ');dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);dv.setUint32(24,R,true);dv.setUint32(28,R*2,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);w(36,'data');dv.setUint32(40,out.length*2,true);
     new Int16Array(buf,44).set(out);return new Uint8Array(buf)}
   function cleanup(){try{proc&&(proc.onaudioprocess=null,proc.disconnect())}catch(e){}try{src&&src.disconnect()}catch(e){}try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}try{ctx&&ctx.close()}catch(e){}proc=src=stream=ctx=null}
+  function target(){
+    let t=typeof S!=='undefined'&&S.dictTarget;
+    if(!(t&&t.isConnected)){const all=[...document.querySelectorAll('textarea,input[type=text]')].filter(x=>x.offsetParent!==null&&x.id!=='gKey');t=all.find(x=>!x.value)||all[0]||null;if(t&&typeof S!=='undefined')S.dictTarget=t}
+    return t&&t.isConnected?t:null}
+  function place(text){
+    const t=target();if(!t)return false;
+    cbF({text});placedAny=true;
+    try{t.classList.add('mb-flash');setTimeout(()=>t.classList.remove('mb-flash'),700);if(!place.scrolled){place.scrolled=1;t.scrollIntoView({block:'center',behavior:'smooth'})}}catch(e){}
+    return true}
+  function cut(){
+    const chunks=cur,len=curLen,had=voiced;cur=[];curLen=0;voiced=false;silentMs=0;
+    if(!had||len<rate*0.5)return;
+    queue.push(chunks);pump()}
+  async function pump(){
+    if(working)return;working=true;MB.writing(true);
+    while(queue.length){
+      const chunks=queue.shift(),len=chunks.reduce((n,c)=>n+c.length,0),all=new Float32Array(len);let o=0;chunks.forEach(c=>{all.set(c,o);o+=c.length});
+      try{
+        const out=await sample('Transcribe this English speech exactly as spoken, word for word (keep small mistakes, do not correct anything). It is one short part of a longer sentence, so do not add a final period unless it clearly ends a sentence. Output ONLY the transcript. If you hear no speech, output nothing.',{modelTier:'quick',audio:{mime:'audio/wav',data:b64(wav(all,rate))}});
+        const text=String(out.text||'').replace(/^["“\s]+|["”\s]+$/g,'');nSeg++;diag.model=out.model||diag.model;
+        if(text){total+=(total?' ':'')+text;diag.reply=total;place(text);MB.live(total)}
+      }catch(e){errs.push((e&&e.message)||'error');diag.error=errs[errs.length-1];if(active)MB.live('⚠ '+diag.error)}}
+    working=false;MB.writing(false);
+    if(!active)finish()}
+  function finish(){
+    busy=false;diag.sec=Math.round((Date.now()-startAt)/100)/10;diag.peak=Math.round(peak*1000)/1000;diag.segments=nSeg;
+    if(total)MB.done(total,placedAny);
+    else if(errs.length)MB.err(errs[errs.length-1]);
+    else if(peak<0.004)MB.err('The mic recorded only silence. Check that no other app is using the microphone, and that Chrome has the mic allowed for this app.');
+    else MB.err("I didn't catch any words (sound level "+diag.peak+"). Speak a little closer to the mic.")}
   const api={
     onFinal:f=>{cbF=f},onPartial:()=>{},onState:f=>{cbS.push(f)},
     async start(){
@@ -162,32 +196,25 @@ function makeDictation(){
       try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
       catch(e){if(e&&(e.name==='NotAllowedError'||e.name==='SecurityError'||e.name==='PermissionDeniedError')){MB.err('Microphone refused. Allow it in Chrome (lock icon → Permissions), or type instead.');throw {code:'not_granted'}}MB.err('Microphone not available: '+((e&&(e.message||e.name))||'error'));throw e}
       ctx=new (window.AudioContext||window.webkitAudioContext)();if(ctx.state==='suspended')await ctx.resume();
-      src=ctx.createMediaStreamSource(stream);proc=ctx.createScriptProcessor(4096,1,1);chunks=[];
-      proc.onaudioprocess=e=>{const d=e.inputBuffer.getChannelData(0);chunks.push(new Float32Array(d));let sum=0;for(let i=0;i<d.length;i+=16)sum+=d[i]*d[i];MB.level(Math.sqrt(sum/(d.length/16)))};
-      src.connect(proc);proc.connect(ctx.destination);active=true;MB.onStop=()=>api.stop();MB.rec();vib(40);state('listening')},
+      rate=ctx.sampleRate;cur=[];curLen=0;voiced=false;silentMs=0;floor=0.003;queue=[];total='';peak=0;nSeg=0;errs=[];placedAny=false;place.scrolled=0;startAt=Date.now();
+      diag=window.MEDiag={at:new Date().toLocaleTimeString(),sec:0,peak:0,rate,model:'',reply:'',error:'',segments:0};
+      src=ctx.createMediaStreamSource(stream);proc=ctx.createScriptProcessor(4096,1,1);
+      proc.onaudioprocess=e=>{
+        const d=e.inputBuffer.getChannelData(0);let sum=0,pk=0;for(let i=0;i<d.length;i+=8){const v=d[i];sum+=v*v;const a=Math.abs(v);if(a>pk)pk=a}
+        const rms=Math.sqrt(sum/(d.length/8));if(pk>peak)peak=pk;MB.level(rms);
+        if(rms<floor*1.6)floor=floor*0.9+rms*0.1;
+        const thr=Math.max(0.008,floor*3.2),voice=rms>thr,ms=d.length/rate*1000;
+        cur.push(new Float32Array(d));curLen+=d.length;
+        if(voice){voiced=true;silentMs=0}else silentMs+=ms;
+        if(!voiced){while(cur.length>6){curLen-=cur.shift().length}}
+        else if(silentMs>=PAUSE&&curLen>=rate*1.0)cut();
+        else if(curLen>=rate*MAXSEG)cut()};
+      src.connect(proc);proc.connect(ctx.destination);active=true;busy=true;MB.onStop=()=>api.stop();MB.rec();vib(40);state('listening')},
     async stop(){
       if(!active)return;active=false;state('idle');vib([30,40,30]);
-      const rate=ctx?ctx.sampleRate:48000,parts=chunks;chunks=[];cleanup();
-      const len=parts.reduce((n,c)=>n+c.length,0);
-      if(len<rate*0.7){MB.err('Too short. Tap the mic, speak, then tap Stop.');return}
-      const all=new Float32Array(len);let o=0;parts.forEach(c=>{all.set(c,o);o+=c.length});
-      let peak=0;for(let k=0;k<all.length;k+=7){const v=Math.abs(all[k]);if(v>peak)peak=v}
-      const diag=window.MEDiag={at:new Date().toLocaleTimeString(),sec:Math.round(len/rate*10)/10,peak:Math.round(peak*1000)/1000,rate,model:'',reply:'',error:''};
-      busy=true;
-      if(peak<0.004){diag.error='silence';MB.err('The mic recorded only silence. Check that no other app is using the microphone, and that Chrome has the mic allowed for this app.');busy=false;return}
-      MB.busy();
-      try{
-        const out=await sample('Transcribe this English speech exactly as spoken, word for word (keep small mistakes, do not correct anything). Output ONLY the transcript, with normal punctuation. If you hear no speech, output nothing.',{modelTier:'quick',audio:{mime:'audio/wav',data:b64(wav(all,rate))}});
-        const text=String(out.text||'').replace(/^["“\s]+|["”\s]+$/g,'');diag.model=out.model||'';diag.reply=text;
-        if(!text){MB.err("Gemini heard no words (sound level "+diag.peak+"). Speak closer to the mic and a bit longer.")}
-        else{
-          let t=typeof S!=='undefined'&&S.dictTarget;
-          if(!(t&&t.isConnected)){t=[...document.querySelectorAll('textarea')].find(x=>x.offsetParent!==null&&!x.value)||[...document.querySelectorAll('textarea')].find(x=>x.offsetParent!==null);if(t&&typeof S!=='undefined')S.dictTarget=t}
-          const placed=!!(t&&t.isConnected);
-          if(placed){cbF({text});vib(60);try{t.scrollIntoView({block:'center',behavior:'smooth'});t.classList.add('mb-flash');setTimeout(()=>t.classList.remove('mb-flash'),1600)}catch(e){}}
-          MB.done(text,placed)}
-      }catch(e){diag.error=(e&&e.message)||'error';MB.err((e&&e.message)||'Transcription failed.')}
-      busy=false}};
+      cleanup();cut();
+      if(working||queue.length){MB.busy();return}   // pump() finishes by itself
+      finish()}};
   return api}
 
 /* ---------- Fichiers (partage vers Drive ou téléchargement) ---------- */
@@ -236,7 +263,7 @@ window.claude={async use(name){
   if(name==='dictation'){if(dict===undefined)dict=makeDictation();return dict}
   if(name==='downloads')return downloads;
   return null}};
-window.ME_VERSION='7 · mic everywhere';window.MEStore=store;
+window.ME_VERSION='8 · live writing';window.MEStore=store;
 window.MEGemini={getKey,setKey,test:sample.test,models:()=>lg(MODELS_K,null)};
 
 /* Garder les données sur le téléphone (pas d'effacement automatique) */
