@@ -252,7 +252,7 @@ function vSettings(app){
   <input type="text" id="gKey" placeholder="Paste your Gemini key (starts with AIza…)" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(window.MEGemini.getKey())}"><div class="setrow mt"><button class="btn" id="gSave">Save and test</button><button class="btn ghost" id="gDel">Remove the key</button></div><div id="gMsg" class="muted small mt">${window.MEGemini.getKey()?'A key is saved on this phone.':'No key yet.'}</div></div>
   <div class="card mt"><h2>Backup</h2><p class="muted small">Everything (notebook, grades, lessons, words, phrasebook) lives on this phone. Make a backup from time to time: the share menu lets you choose Google Drive. The Gemini key is never in the backup.</p><div class="setrow"><button class="btn" id="sBk">Back up (choose Drive…)</button></div>
   <h3 style="font-size:1rem;margin-top:14px">Restore</h3><p class="muted small">Adds only what is missing. Nothing is deleted or overwritten.</p><input type="file" id="sFile" accept="application/json,.json"><div id="sMsg" class="muted small mt"></div></div>
-  <div class="card mt"><h2>App</h2><p class="muted small">If a new version does not show up, refresh the app here.</p><div class="setrow"><button class="btn ghost" id="sRf">Refresh the app</button></div></div>`;
+  <div class="card mt"><h2>App</h2><p class="muted small">Version ${esc(window.ME_VERSION||'?')}. If a new version does not show up, refresh the app here.</p><div class="setrow"><button class="btn ghost" id="sRf">Refresh the app</button></div></div>`;
   $('#sTh').onclick=()=>{S.theme={system:'light',light:'dark',dark:'system'}[S.theme];lsSet('me_theme',S.theme);applyTheme();renderNav();vSettings(app)};
   $('#sLg').onclick=()=>{S.lang=S.lang==='fr'?'en':'fr';lsSet('me_lang',S.lang);renderNav();vSettings(app)};
   const gm=$('#gMsg');
@@ -266,7 +266,7 @@ function vSettings(app){
     const f=ev.target.files[0];if(!f)return;const msg=$('#sMsg');
     try{const d=JSON.parse(await f.text());const n=await MEStore.importAll(d);await loadAll();render();vSettings(app);$('#sMsg').textContent=`Restored: ${n} item(s) added.`}
     catch(e){msg.textContent=e.message||'Could not read this file.'}};
-  $('#sRf').onclick=async()=>{try{const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)));const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.unregister()))}catch(e){}location.reload()}}
+  $('#sRf').onclick=async()=>{try{await Promise.all(['index.html','shim.js','pip-practice.js','pip-practice.css','sw.js','manifest.webmanifest'].map(f=>fetch(f,{cache:'reload'})));const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)));const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.unregister()))}catch(e){}location.reload()}}
 
 /* ---- Click handling for the new actions ---- */
 document.addEventListener('click',async ev=>{

@@ -198,7 +198,7 @@ window.claude={async use(name){
   if(name==='dictation'){if(dict===undefined)dict=makeDictation();return dict}
   if(name==='downloads')return downloads;
   return null}};
-window.MEStore=store;
+window.ME_VERSION='5 · mic bar';window.MEStore=store;
 window.MEGemini={getKey,setKey,test:sample.test,models:()=>lg(MODELS_K,null)};
 
 /* Garder les données sur le téléphone (pas d'effacement automatique) */
